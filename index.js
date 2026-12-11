@@ -13,72 +13,178 @@ const supplies = '/sys/class/power_supply';
 
 const read = path => readFileSync ( path, 'utf8' ) .trim ();
 
+// every reading below is optional, as machines differ in what they expose,
+// so `text` and `number` answer null instead of throwing on a missing or nonsense file
+
+const text = path => {
+
+try { return read ( path ) || null }
+
+catch { return null };
+
+};
+
+const number = path => {
+
+const value = text ( path );
+
+if ( value === null )
+return null;
+
+const amount = Number ( value );
+
+return Number .isFinite ( amount ) ? amount : null;
+
+};
+
 // a battery that reports no capacity still reports the pair of counters it is computed from,
-// in energy units on some machines and in charge units on others
+// in energy units on some machines and in charge units on others,
+// each pair coming with the rate at which it is being spent or filled
 
-const ratios = [ [ 'energy_now', 'energy_full' ], [ 'charge_now', 'charge_full' ] ];
+const counters = [
 
-// `batteryLife` answers the charge left as a whole percentage, or null when nothing can be read
+{ now: 'energy_now', full: 'energy_full', rate: 'power_now' },
+{ now: 'charge_now', full: 'charge_full', rate: 'current_now' }
 
-export const batteryLife = () => {
-
-let battery;
+];
 
 // the folder is missing altogether on a machine with no power supply class
+
+const batteryFolder = () => {
+
+let battery;
 
 try { battery = readdirSync ( supplies ) .find ( name => /^BAT/i .test ( name ) ) }
 
 catch { return null };
 
-if ( ! battery )
-return null;
+return battery ? `${ supplies }/${ battery }` : null;
 
-const folder = `${ supplies }/${ battery }`;
+};
 
-// `capacity` is the percentage the kernel already computed, so it is tried first
+// `capacity` is the percentage the kernel already computed, so it is tried first,
+// and the counters are only read when it is missing or unreadable
 
-try {
+const levelOf = folder => {
 
-const capacity = Number ( read ( `${ folder }/capacity` ) );
+const capacity = number ( `${ folder }/capacity` );
 
-if ( Number .isFinite ( capacity ) )
-return capacity;
+if ( capacity !== null )
+return Math .round ( capacity );
 
-}
+for ( const { now, full } of counters ) {
 
-catch {};
+const left = number ( `${ folder }/${ now }` );
+const whole = number ( `${ folder }/${ full }` );
 
-// no capacity file, or an unreadable one: the percentage is computed from the counters instead
+if ( left !== null && whole )
+return Math .round ( left / whole * 100 );
 
-for ( const [ now, full ] of ratios )
-
-try {
-
-const level = Number ( read ( `${ folder }/${ now }` ) ) / Number ( read ( `${ folder }/${ full }` ) ) * 100;
-
-if ( Number .isFinite ( level ) )
-return Math .round ( level );
-
-}
-
-catch {};
-
-// nothing readable was found, so the caller is told there is no reading rather than given a wrong one
+};
 
 return null;
 
 };
+
+// some kernels keep the countdown themselves and report it in seconds,
+// the others leave it to be computed from how much is left and how fast it moves,
+// which only makes sense while the battery is charging or discharging
+
+const minutesOf = ( folder, status ) => {
+
+if ( status !== 'Charging' && status !== 'Discharging' )
+return null;
+
+const charging = status === 'Charging';
+
+const seconds = number ( `${ folder }/${ charging ? 'time_to_full_now' : 'time_to_empty_now' }` );
+
+if ( seconds )
+return Math .round ( seconds / 60 );
+
+for ( const { now, full, rate } of counters ) {
+
+const speed = number ( `${ folder }/${ rate }` );
+const left = number ( `${ folder }/${ now }` );
+
+if ( ! speed || left === null )
+continue;
+
+if ( ! charging )
+return Math .round ( left / speed * 60 );
+
+const whole = number ( `${ folder }/${ full }` );
+
+if ( whole === null )
+continue;
+
+return Math .round ( ( whole - left ) / speed * 60 );
+
+};
+
+// nothing readable was found, so the caller is told there is no estimate rather than given a wrong one
+
+return null;
+
+};
+
+// `clock` spells a count of minutes out as hours and minutes
+
+const clock = minutes => `${ Math .floor ( minutes / 60 ) }h ${ String ( minutes % 60 ) .padStart ( 2, '0' ) }m`;
+
+// `batteryReading` answers the charge left as a whole percentage,
+// the state the battery is in and the minutes it has left, or null when nothing can be read
+
+export const batteryReading = () => {
+
+const folder = batteryFolder ();
+
+if ( folder === null )
+return null;
+
+const level = levelOf ( folder );
+
+if ( level === null )
+return null;
+
+const status = text ( `${ folder }/status` );
+
+return { level, status, minutes: minutesOf ( folder, status ) };
+
+};
+
+// `batteryLife` answers the charge left as a whole percentage, or null when nothing can be read
+
+export const batteryLife = () => batteryReading () ?.level ?? null;
 
 // `printBatteryLife` reports the reading on the console and answers it,
 // so a caller can both see it and keep using it
 
 export const printBatteryLife = () => {
 
-const level = batteryLife ();
+const reading = batteryReading ();
 
-console .log ( level === null ? 'no battery found' : `${ level }%` );
+if ( reading === null ) {
 
-return level;
+console .log ( 'no battery found' );
+
+return null;
+
+};
+
+const { level, status, minutes } = reading;
+
+const parts = [ `${ level }%` ];
+
+if ( status )
+parts .push ( status .toLowerCase () );
+
+if ( minutes !== null )
+parts .push ( `${ clock ( minutes ) } ${ status === 'Charging' ? 'until full' : 'left' }` );
+
+console .log ( parts .join ( ', ' ) );
+
+return reading;
 
 };
 
