@@ -1,0 +1,11 @@
+{
+  "name": "battery",
+  "version": "1.0.0",
+  "description": "Command Battery on Debian",
+  "license": "Unlicense",
+  "author": "Faddy Michel <faddymichel@gmail.com>",
+  "type": "module",
+  "main": "server.js",
+  "exports": "./index.js",
+  "bin": "./server.js"
+}
