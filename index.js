@@ -158,7 +158,8 @@ return { level, status, minutes: minutesOf ( folder, status ) };
 export const batteryLife = () => batteryReading () ?.level ?? null;
 
 // `printBatteryLife` reports the reading on the console and answers it,
-// so a caller can both see it and keep using it
+// so a caller can both see it and keep using it,
+// each part of the reading standing on a line of its own
 
 export const printBatteryLife = () => {
 
@@ -182,7 +183,7 @@ parts .push ( status .toLowerCase () );
 if ( minutes !== null )
 parts .push ( `${ clock ( minutes ) } ${ status === 'Charging' ? 'until full' : 'left' }` );
 
-console .log ( parts .join ( ', ' ) );
+console .log ( parts .join ( '\n' ) );
 
 return reading;
 
